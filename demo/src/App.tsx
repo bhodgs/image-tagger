@@ -200,14 +200,6 @@ export function App() {
 
         <div class="md:col-span-3">
           <Panel id="images-heading" title="2. Add images">
-            <p class="mb-2 text-sm text-muted">
-              Images you add are resized in your browser, then sent to an Amos
-              server run for this playground on{" "}
-              <Link href="https://modal.com/legal/privacy-policy">Modal</Link>.
-              It answers and keeps nothing. Tagging is rate-limited, and the
-              first run after a quiet spell can take a minute while the server
-              starts. Don't add private photos.
-            </p>
             <label
               class="mb-3 block cursor-pointer rounded-xl border-2 border-dashed border-line p-5 text-center text-sm font-medium text-muted hover:border-accent"
               onDragOver={(event) => event.preventDefault()}
