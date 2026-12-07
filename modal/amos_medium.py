@@ -1,10 +1,9 @@
+import base64
+import io
 import json
-import os
 import subprocess
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import UTC, datetime
 
 import modal
@@ -20,7 +19,7 @@ ALLOWED_ORIGINS = [
     "http://localhost:5173",
 ]
 
-GPU_IDLE_SECONDS = 120
+GPU_IDLE_SECONDS = 15
 
 DAILY_GPU_MINUTES = 45
 BOOT_SECONDS = 30
@@ -46,6 +45,13 @@ gpu_image = (
     .run_commands(
         f"hf download {REPO} --revision {REVISION} --include 'serve/*' --local-dir /opt/amos",
         "pip install /opt/amos/serve",
+    )
+    .env(
+        {
+            "TRITON_CACHE_DIR": f"{KERNEL_CACHE_DIR}/triton",
+            "TORCHINDUCTOR_CACHE_DIR": f"{KERNEL_CACHE_DIR}/inductor",
+            "TORCHINDUCTOR_COMPILE_THREADS": "1",
+        }
     )
 )
 
@@ -82,63 +88,38 @@ def download() -> None:
     scaledown_window=GPU_IDLE_SECONDS,
     max_containers=1,
     timeout=600,
+    enable_memory_snapshot=True,
+    experimental_options={"enable_gpu_snapshot": True},
 )
 @modal.concurrent(max_inputs=8)
 class Amos:
-    @modal.enter()
-    def start(self) -> None:
+    @modal.enter(snap=True)
+    def load(self) -> None:
+        from amos.serve import load_engine
+
+        started = time.monotonic()
+        self.engine = load_engine(MODEL_DIR, "cuda", MODEL, 32768)
+        self.engine(warm_up_request())
+        add_gpu_seconds(time.monotonic() - started)
+
+    @modal.enter(snap=False)
+    def start_meter(self) -> None:
         add_gpu_seconds(BOOT_SECONDS)
         self.stopping = threading.Event()
         self.meter = threading.Thread(target=self.run_meter, daemon=True)
         self.meter.start()
 
-        self.server = subprocess.Popen(
-            [
-                "python",
-                "-m",
-                "amos.serve",
-                MODEL_DIR,
-                "--name",
-                MODEL,
-                "--device",
-                "cuda",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "8000",
-                "--max-len",
-                "32768",
-                "--strict",
-            ],
-            env={
-                **os.environ,
-                "TRITON_CACHE_DIR": f"{KERNEL_CACHE_DIR}/triton",
-                "TORCHINDUCTOR_CACHE_DIR": f"{KERNEL_CACHE_DIR}/inductor",
-            },
-        )
-        deadline = time.monotonic() + 600
-        while time.monotonic() < deadline:
-            if self.server.poll() is not None:
-                raise RuntimeError(f"amos.serve exited with {self.server.returncode}")
-            try:
-                urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=2)
-                return
-            except OSError:
-                time.sleep(1)
-        raise RuntimeError("amos.serve didn't start within 10 minutes")
-
     @modal.method()
     def systemone(self, body: bytes) -> tuple[int, bytes]:
-        request = urllib.request.Request(
-            "http://127.0.0.1:8000/v1/systemone",
-            data=body,
-            headers={"Content-Type": "application/json"},
-        )
+        from amos.serve import BadRequest, free_gpu_cache
+
         try:
-            with urllib.request.urlopen(request, timeout=300) as response:
-                return response.status, response.read()
-        except urllib.error.HTTPError as error:
-            return error.code, error.read()
+            answer = self.engine(json.loads(body))
+            return 200, json.dumps(answer).encode()
+        except (BadRequest, ValueError) as error:
+            return 422, json.dumps({"error": str(error)}).encode()
+        finally:
+            free_gpu_cache()
 
     def run_meter(self) -> None:
         last = time.monotonic()
@@ -150,10 +131,34 @@ class Amos:
 
     @modal.exit()
     def stop(self) -> None:
-        self.server.terminate()
         self.stopping.set()
         self.meter.join(timeout=10)
         weights.commit()
+
+
+def warm_up_request() -> dict:
+    from PIL import Image
+
+    image = io.BytesIO()
+    Image.new("RGB", (640, 480), (90, 140, 200)).save(image, "JPEG")
+    return {
+        "model": MODEL,
+        "state": "A photo.",
+        "images": [base64.b64encode(image.getvalue()).decode()],
+        "questions": {
+            "outdoors": {"type": "noul", "instructions": "Is it outdoors?"},
+            "people": {
+                "type": "choice",
+                "instructions": "How many people?",
+                "criteria": {"none": None, "few": None, "crowd": None},
+            },
+            "setting": {
+                "type": "multi",
+                "instructions": "Which settings?",
+                "criteria": {"beach": None, "city": None},
+            },
+        },
+    }
 
 
 def gpu_seconds_key(now: datetime) -> str:
@@ -230,8 +235,6 @@ def caller(request) -> str:
 
 @app.local_entrypoint()
 def main(image: str = "") -> None:
-    import base64
-
     body: dict = {
         "model": MODEL,
         "state": "A photo for a travel guide.",
