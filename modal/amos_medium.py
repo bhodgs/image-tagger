@@ -29,6 +29,13 @@ METER_INTERVAL_SECONDS = 15
 
 PER_CALLER_PER_HOUR = 60
 MAX_BODY_BYTES = 4_000_000
+MAX_IMAGES = 1
+MAX_QUESTIONS = 30
+MAX_OPTIONS = 100
+MAX_TEXT_CHARS = 2_000
+MAX_QUEUE_SECONDS = 30
+REQUEST_TIMEOUT_SECONDS = 60
+STARTUP_TIMEOUT_SECONDS = 300
 
 app = modal.App("amos-medium")
 weights = modal.Volume.from_name("amos-weights", create_if_missing=True)
@@ -87,7 +94,8 @@ def download() -> None:
     volumes={"/models": weights},
     scaledown_window=GPU_IDLE_SECONDS,
     max_containers=1,
-    timeout=600,
+    timeout=REQUEST_TIMEOUT_SECONDS,
+    startup_timeout=STARTUP_TIMEOUT_SECONDS,
     enable_memory_snapshot=True,
     experimental_options={"enable_gpu_snapshot": True},
 )
@@ -105,14 +113,18 @@ class Amos:
     @modal.enter(snap=False)
     def start_meter(self) -> None:
         add_gpu_seconds(BOOT_SECONDS)
+        self.ready_at = time.time()
         self.stopping = threading.Event()
         self.meter = threading.Thread(target=self.run_meter, daemon=True)
         self.meter.start()
 
     @modal.method()
-    def systemone(self, body: bytes) -> tuple[int, bytes]:
+    def systemone(self, body: bytes, received_at: float) -> tuple[int, bytes]:
         from amos.serve import BadRequest, free_gpu_cache
 
+        if time.time() - max(received_at, self.ready_at) > MAX_QUEUE_SECONDS:
+            busy = {"error": "The playground is busy. Try again in a moment."}
+            return 503, json.dumps(busy).encode()
         try:
             answer = self.engine(json.loads(body))
             return 200, json.dumps(answer).encode()
@@ -194,9 +206,16 @@ def api():
 
     @web.post("/v1/systemone")
     async def systemone(request: Request):
+        received_at = time.time()
         body = await request.body()
         if len(body) > MAX_BODY_BYTES:
             return error(413, "The request is over 4 MB.")
+        try:
+            problem = request_problem(json.loads(body))
+        except ValueError:
+            problem = "The request isn't valid JSON."
+        if problem is not None:
+            return error(422, problem)
 
         now = datetime.now(UTC)
         gpu_seconds = await limits.get.aio(gpu_seconds_key(now), 0.0)
@@ -220,10 +239,40 @@ def api():
             )
         await limits.put.aio(caller_key, used_by_caller + 1)
 
-        status, answer = await Amos().systemone.remote.aio(body)
+        try:
+            status, answer = await Amos().systemone.remote.aio(body, received_at)
+        except modal.exception.FunctionTimeoutError:
+            return error(504, "Amos took too long to answer.")
         return Response(answer, status, media_type="application/json")
 
     return web
+
+
+def request_problem(payload) -> str | None:
+    if not isinstance(payload, dict):
+        return "The request must be a JSON object."
+    if len(payload.get("images") or []) > MAX_IMAGES:
+        return f"The playground takes {MAX_IMAGES} image per request."
+    if len(text(payload.get("state"))) > MAX_TEXT_CHARS:
+        return f"The context is over {MAX_TEXT_CHARS:,} characters."
+    questions = payload.get("questions")
+    if not isinstance(questions, dict):
+        return "The request needs a questions object."
+    if len(questions) > MAX_QUESTIONS:
+        return f"The playground takes up to {MAX_QUESTIONS} questions per request."
+    for name, question in questions.items():
+        if not isinstance(question, dict):
+            return f"Question {name!r} must be an object."
+        if len(text(question.get("instructions"))) > MAX_TEXT_CHARS:
+            return f"Question {name!r} is over {MAX_TEXT_CHARS:,} characters."
+        criteria = question.get("criteria")
+        if isinstance(criteria, (dict, list)) and len(criteria) > MAX_OPTIONS:
+            return f"Question {name!r} has over {MAX_OPTIONS} options."
+    return None
+
+
+def text(value) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
 
 
 def caller(request) -> str:
@@ -249,5 +298,5 @@ def main(image: str = "") -> None:
         with open(image, "rb") as file:
             body["images"] = [base64.b64encode(file.read()).decode()]
     started = time.monotonic()
-    status, answer = Amos().systemone.remote(json.dumps(body).encode())
+    status, answer = Amos().systemone.remote(json.dumps(body).encode(), time.time())
     print(status, answer.decode(), f"({time.monotonic() - started:.1f}s)")
