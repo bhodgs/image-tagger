@@ -91,10 +91,9 @@ export function RunLog({
   const active = lines.some(({ state }) => state === "active");
 
   useEffect(() => {
-    if (!active) {
-      return;
-    }
-    const timer = setInterval(() => setNow(performance.now()), 100);
+    const timer = active
+      ? setInterval(() => setNow(performance.now()), 100)
+      : undefined;
     return () => clearInterval(timer);
   }, [active]);
 

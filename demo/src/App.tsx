@@ -125,7 +125,7 @@ export function App() {
     setRunning(true);
     setLastRun(runKey);
     log.clear();
-    const questions = questionCount(drafts.length);
+    const questions = questionsLabel(drafts.length);
     for (const image of images) {
       updateImage(image.id, { status: "tagging", error: undefined });
       const asking = log.add(`Asking Amos ${questions} about ${image.name}`);
@@ -270,7 +270,7 @@ export function App() {
               <div class="mt-3">
                 <RunLog
                   lines={log.lines}
-                  command={`tag --model amos-1-medium ${imageCount(images.length)}`}
+                  command={`tag --model amos-1-medium ${imagesLabel(images.length)}`}
                 />
               </div>
             )}
@@ -332,11 +332,11 @@ function SampleCredits() {
   );
 }
 
-function questionCount(count: number): string {
+function questionsLabel(count: number): string {
   return count === 1 ? "1 question" : `${count} questions`;
 }
 
-function imageCount(count: number): string {
+function imagesLabel(count: number): string {
   return count === 1 ? "1 image" : `${count} images`;
 }
 
