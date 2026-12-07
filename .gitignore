@@ -6,6 +6,7 @@ node_modules/
 
 # Local environment
 .env
+.env.local
 
 # Editor settings, except the shared ones
 .vscode/*
@@ -15,3 +16,6 @@ node_modules/
 # Misc
 .DS_Store
 *.tgz
+
+# Python
+__pycache__/
