@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import threading
 import time
@@ -12,6 +13,7 @@ MODEL = "amos-1-medium"
 REPO = "mukaddamzaid/amos-1-medium"
 REVISION = "c5adb8e323a97e326f8ebb6d8291b0fa42338ffc"
 MODEL_DIR = f"/models/{MODEL}"
+KERNEL_CACHE_DIR = "/models/.kernel-cache"
 
 ALLOWED_ORIGINS = [
     "https://bhodgs.github.io",
@@ -107,7 +109,12 @@ class Amos:
                 "--max-len",
                 "32768",
                 "--strict",
-            ]
+            ],
+            env={
+                **os.environ,
+                "TRITON_CACHE_DIR": f"{KERNEL_CACHE_DIR}/triton",
+                "TORCHINDUCTOR_CACHE_DIR": f"{KERNEL_CACHE_DIR}/inductor",
+            },
         )
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
@@ -146,6 +153,7 @@ class Amos:
         self.server.terminate()
         self.stopping.set()
         self.meter.join(timeout=10)
+        weights.commit()
 
 
 def gpu_seconds_key(now: datetime) -> str:
