@@ -1,9 +1,4 @@
-import {
-  AmosBackend,
-  defaultAmosModel,
-  Tagger,
-  TaggingError,
-} from "@bhodgson/image-tagger";
+import { AmosBackend, Tagger, TaggingError } from "@bhodgson/image-tagger";
 import {
   Button,
   Field,
@@ -12,7 +7,6 @@ import {
   Message,
   Page,
   Panel,
-  Select,
 } from "@bhodgson/design-system";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { maxImages, prepareImage } from "./images.ts";
@@ -35,7 +29,11 @@ import {
   unfinishedFields,
 } from "./vocabulary.ts";
 
-const models = ["amos-1-large", "amos-1-medium"];
+// The playground's own server, which runs Amos 1 Medium. See modal/README.md.
+const model = "amos-1-medium";
+const baseUrl = import.meta.env.VITE_AMOS_BASE_URL;
+// Long enough for the GPU to start when nobody has used the playground lately.
+const timeout = 180_000;
 const fragmentPrefix = "#v=";
 
 function initialDrafts(): CategoryDraft[] {
@@ -47,7 +45,6 @@ function initialDrafts(): CategoryDraft[] {
 
 export function App() {
   const [drafts, setDrafts] = useState(initialDrafts);
-  const [model, setModel] = useState(defaultAmosModel);
   const [context, setContext] = useState("");
   const [images, setImages] = useState<ImageItem[]>([]);
   const [running, setRunning] = useState(false);
@@ -55,7 +52,7 @@ export function App() {
   const [lastRun, setLastRun] = useState<string>();
 
   const fragment = useMemo(() => toFragment(toVocabulary(drafts)), [drafts]);
-  const runKey = `${model}|${context}|${fragment}`;
+  const runKey = `${context}|${fragment}`;
 
   useEffect(() => {
     history.replaceState(null, "", fragmentPrefix + fragment);
@@ -69,7 +66,7 @@ export function App() {
     }
     try {
       const tagger = new Tagger({
-        backend: new AmosBackend({ model }),
+        backend: new AmosBackend({ baseUrl, model, timeout }),
         vocabulary: toVocabulary(drafts),
       });
       return { tagger, problems, todo };
@@ -79,7 +76,7 @@ export function App() {
       }
       throw error;
     }
-  }, [drafts, model]);
+  }, [drafts]);
 
   const thresholds = Object.fromEntries(
     drafts.map((draft) => [draft.name, draft.threshold]),
@@ -127,7 +124,7 @@ export function App() {
     }
     setRunning(true);
     setLastRun(runKey);
-    // One at a time, to go easy on a free, shared API.
+    // One at a time, to go easy on the shared, rate-limited server.
     for (const image of images) {
       updateImage(image.id, { status: "tagging", error: undefined });
       const started = performance.now();
@@ -179,8 +176,8 @@ export function App() {
       description={
         <>
           Define your own tags, add some images, and see how the{" "}
-          <Link href="https://huggingface.co/mukaddamzaid/amos-1-large">
-            Amos
+          <Link href="https://huggingface.co/mukaddamzaid/amos-1-medium">
+            Amos 1 Medium
           </Link>{" "}
           decision model tags them. Built with{" "}
           <Link href="https://bhodgs.github.io/image-tagger/">
@@ -204,11 +201,12 @@ export function App() {
         <div class="md:col-span-3">
           <Panel id="images-heading" title="2. Add images">
             <p class="mb-2 text-sm text-muted">
-              Images you add are resized in your browser, then sent straight to
-              Amos's hosted API, a third-party service with its own{" "}
-              <Link href="https://amos.scira.ai/privacy/">privacy policy</Link>.
-              This site has no server and stores nothing. Don't add private
-              photos.
+              Images you add are resized in your browser, then sent to an Amos
+              server run for this playground on{" "}
+              <Link href="https://modal.com/legal/privacy-policy">Modal</Link>.
+              It answers and keeps nothing. Tagging is rate-limited, and the
+              first run after a quiet spell can take a minute while the server
+              starts. Don't add private photos.
             </p>
             <label
               class="mb-3 block cursor-pointer rounded-xl border-2 border-dashed border-line p-5 text-center text-sm font-medium text-muted hover:border-accent"
@@ -239,16 +237,6 @@ export function App() {
 
             <h3 class="mt-4 mb-2 font-semibold">3. Tag your images</h3>
             <div class="flex flex-wrap items-end gap-2">
-              <Field label="Model">
-                <Select
-                  value={model}
-                  onChange={(event) => setModel(event.currentTarget.value)}
-                >
-                  {models.map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </Select>
-              </Field>
               <Field label="Context (optional)" class="flex-1 basis-48">
                 <Input
                   value={context}
@@ -282,8 +270,8 @@ export function App() {
             )}
             {stale && (
               <Message tone="notice" class="mt-3">
-                Your tags, model or context changed since the last run. Tag the
-                images again to update the results.
+                Your tags or context changed since the last run. Tag the images
+                again to update the results.
               </Message>
             )}
 
