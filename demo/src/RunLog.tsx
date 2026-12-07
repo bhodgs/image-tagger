@@ -13,16 +13,10 @@ export type LogLine = {
 };
 
 const coldStartSteps = [
-  { after: 3, text: "The GPU is asleep. Asking Modal for an L4…" },
-  {
-    after: 7,
-    text: "Restoring Amos from a memory snapshot: 19 GB of weights, straight back into GPU memory",
-  },
-  {
-    after: 30,
-    text: "Still waking. The first start after a deploy rebuilds the snapshot, which takes about a minute and a half",
-  },
-  { after: 100, text: "Amos is being very thorough. Hang tight" },
+  { after: 3, text: "Waking up the L4 GPU 👀 👀" },
+  { after: 7, text: "Restoring memory snapshot into GPU" },
+  { after: 30, text: "Thinking..." },
+  { after: 100, text: "Thinking really hard..." },
 ];
 
 const idleSeconds = 15;
