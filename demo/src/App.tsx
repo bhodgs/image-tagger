@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { maxImages, prepareImage } from "./images.ts";
 import { type ImageItem, ImageResult } from "./Results.tsx";
+import { RunLog, useRunLog } from "./RunLog.tsx";
 import { categoryTones } from "./tones.ts";
 import { SampleGallery } from "./SampleGallery.tsx";
 import { samples } from "./samples.ts";
@@ -48,6 +49,7 @@ export function App() {
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [lastRun, setLastRun] = useState<string>();
+  const log = useRunLog();
 
   const fragment = useMemo(() => toFragment(toVocabulary(drafts)), [drafts]);
   const runKey = `${context}|${fragment}`;
@@ -122,8 +124,12 @@ export function App() {
     }
     setRunning(true);
     setLastRun(runKey);
+    log.clear();
+    const questions = questionCount(drafts.length);
     for (const image of images) {
       updateImage(image.id, { status: "tagging", error: undefined });
+      const asking = log.add(`Asking Amos ${questions} about ${image.name}`);
+      const finishColdStart = log.watchColdStart();
       const started = performance.now();
       try {
         const result = await tagger.tag({
@@ -131,16 +137,25 @@ export function App() {
           image: { data: image.data, mimeType: "image/jpeg" },
           context: context || undefined,
         });
+        const wasAsleep = finishColdStart(true);
+        log.end(
+          asking,
+          "done",
+          `${image.name}: ${result.labels.join(", ") || "no tags"}${wasAsleep ? " (GPU awake now)" : ""}`,
+        );
         updateImage(image.id, {
           status: "done",
           result,
           seconds: (performance.now() - started) / 1000,
         });
       } catch (error) {
+        finishColdStart(false);
+        const message = error instanceof Error ? error.message : String(error);
+        log.end(asking, "failed", `${image.name}: ${message}`);
         updateImage(image.id, {
           status: "failed",
           result: undefined,
-          error: error instanceof Error ? error.message : String(error),
+          error: message,
         });
       }
     }
@@ -251,6 +266,14 @@ export function App() {
             {tagHint !== undefined && (
               <p class="mt-1 text-sm text-muted">{tagHint}</p>
             )}
+            {log.lines.length > 0 && (
+              <div class="mt-3">
+                <RunLog
+                  lines={log.lines}
+                  command={`tag --model amos-1-medium ${imageCount(images.length)}`}
+                />
+              </div>
+            )}
 
             {notice !== undefined && (
               <Message tone="notice" class="mt-3">
@@ -307,6 +330,14 @@ function SampleCredits() {
       </ul>
     </details>
   );
+}
+
+function questionCount(count: number): string {
+  return count === 1 ? "1 question" : `${count} questions`;
+}
+
+function imageCount(count: number): string {
+  return count === 1 ? "1 image" : `${count} images`;
 }
 
 function tagButtonLabel(count: number): string {
