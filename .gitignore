@@ -16,3 +16,6 @@ node_modules/
 # Misc
 .DS_Store
 *.tgz
+
+# Python
+__pycache__/
