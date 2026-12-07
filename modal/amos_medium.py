@@ -25,8 +25,9 @@ import modal
 
 MODEL = "amos-1-medium"
 REPO = "mukaddamzaid/amos-1-medium"
-# Pin to a commit once deployed, so a model update can't change answers unseen.
-REVISION = "main"
+# The model repo's commit, so a model update can't change answers unseen.
+# Run `download` again after changing it.
+REVISION = "c5adb8e323a97e326f8ebb6d8291b0fa42338ffc"
 MODEL_DIR = f"/models/{MODEL}"
 
 # Browser origins allowed to call the API. Other clients (curl, Node) don't

@@ -23,7 +23,6 @@ After the first deploy:
 
 - Check the smoke test's first-run time against `BOOT_SECONDS + LOAD_SECONDS` (2 minutes) and raise them if it's slower, so the quota's reserve covers a real cold start.
 - Check in the `api` logs that callers are told apart by their own address (`X-Forwarded-For`). If every request shows the same address, the per-caller limit acts as one shared limit; the daily quota still holds.
-- Pin `REVISION` to the model repo's current commit, so a model update can't change answers unseen.
 
 ## Cost
 
