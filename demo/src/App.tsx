@@ -29,10 +29,8 @@ import {
   unfinishedFields,
 } from "./vocabulary.ts";
 
-// The playground's own server, which runs Amos 1 Medium. See modal/README.md.
 const model = "amos-1-medium";
 const baseUrl = import.meta.env.VITE_AMOS_BASE_URL;
-// Long enough for the GPU to start when nobody has used the playground lately.
 const timeout = 180_000;
 const fragmentPrefix = "#v=";
 
@@ -124,7 +122,6 @@ export function App() {
     }
     setRunning(true);
     setLastRun(runKey);
-    // One at a time, to go easy on the shared, rate-limited server.
     for (const image of images) {
       updateImage(image.id, { status: "tagging", error: undefined });
       const started = performance.now();
