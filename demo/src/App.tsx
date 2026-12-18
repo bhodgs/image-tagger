@@ -1,9 +1,4 @@
-import {
-  AmosBackend,
-  defaultAmosModel,
-  Tagger,
-  TaggingError,
-} from "@bhodgson/image-tagger";
+import { AmosBackend, Tagger, TaggingError } from "@bhodgson/image-tagger";
 import {
   Button,
   Field,
@@ -12,11 +7,11 @@ import {
   Message,
   Page,
   Panel,
-  Select,
 } from "@bhodgson/design-system";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { maxImages, prepareImage } from "./images.ts";
 import { type ImageItem, ImageResult } from "./Results.tsx";
+import { RunLog, useRunLog } from "./RunLog.tsx";
 import { categoryTones } from "./tones.ts";
 import { SampleGallery } from "./SampleGallery.tsx";
 import { samples } from "./samples.ts";
@@ -35,7 +30,9 @@ import {
   unfinishedFields,
 } from "./vocabulary.ts";
 
-const models = ["amos-1-large", "amos-1-medium"];
+const model = "amos-1-medium";
+const baseUrl = import.meta.env.VITE_AMOS_BASE_URL;
+const timeout = 180_000;
 const fragmentPrefix = "#v=";
 
 function initialDrafts(): CategoryDraft[] {
@@ -47,15 +44,15 @@ function initialDrafts(): CategoryDraft[] {
 
 export function App() {
   const [drafts, setDrafts] = useState(initialDrafts);
-  const [model, setModel] = useState(defaultAmosModel);
   const [context, setContext] = useState("");
   const [images, setImages] = useState<ImageItem[]>([]);
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [lastRun, setLastRun] = useState<string>();
+  const log = useRunLog();
 
   const fragment = useMemo(() => toFragment(toVocabulary(drafts)), [drafts]);
-  const runKey = `${model}|${context}|${fragment}`;
+  const runKey = `${context}|${fragment}`;
 
   useEffect(() => {
     history.replaceState(null, "", fragmentPrefix + fragment);
@@ -69,7 +66,7 @@ export function App() {
     }
     try {
       const tagger = new Tagger({
-        backend: new AmosBackend({ model }),
+        backend: new AmosBackend({ baseUrl, model, timeout }),
         vocabulary: toVocabulary(drafts),
       });
       return { tagger, problems, todo };
@@ -79,7 +76,7 @@ export function App() {
       }
       throw error;
     }
-  }, [drafts, model]);
+  }, [drafts]);
 
   const thresholds = Object.fromEntries(
     drafts.map((draft) => [draft.name, draft.threshold]),
@@ -127,9 +124,12 @@ export function App() {
     }
     setRunning(true);
     setLastRun(runKey);
-    // One at a time, to go easy on a free, shared API.
+    log.clear();
+    const questions = questionsLabel(drafts.length);
     for (const image of images) {
       updateImage(image.id, { status: "tagging", error: undefined });
+      const asking = log.add(`Asking Amos ${questions} about ${image.name}`);
+      const finishColdStart = log.watchColdStart();
       const started = performance.now();
       try {
         const result = await tagger.tag({
@@ -137,16 +137,25 @@ export function App() {
           image: { data: image.data, mimeType: "image/jpeg" },
           context: context || undefined,
         });
+        const wasAsleep = finishColdStart(true);
+        log.end(
+          asking,
+          "done",
+          `${image.name}: ${result.labels.join(", ") || "no tags"}${wasAsleep ? " (GPU awake now)" : ""}`,
+        );
         updateImage(image.id, {
           status: "done",
           result,
           seconds: (performance.now() - started) / 1000,
         });
       } catch (error) {
+        finishColdStart(false);
+        const message = error instanceof Error ? error.message : String(error);
+        log.end(asking, "failed", `${image.name}: ${message}`);
         updateImage(image.id, {
           status: "failed",
           result: undefined,
-          error: error instanceof Error ? error.message : String(error),
+          error: message,
         });
       }
     }
@@ -179,8 +188,8 @@ export function App() {
       description={
         <>
           Define your own tags, add some images, and see how the{" "}
-          <Link href="https://huggingface.co/mukaddamzaid/amos-1-large">
-            Amos
+          <Link href="https://huggingface.co/mukaddamzaid/amos-1-medium">
+            Amos 1 Medium
           </Link>{" "}
           decision model tags them. Built with{" "}
           <Link href="https://bhodgs.github.io/image-tagger/">
@@ -203,13 +212,6 @@ export function App() {
 
         <div class="md:col-span-3">
           <Panel id="images-heading" title="2. Add images">
-            <p class="mb-2 text-sm text-muted">
-              Images you add are resized in your browser, then sent straight to
-              Amos's hosted API, a third-party service with its own{" "}
-              <Link href="https://amos.scira.ai/privacy/">privacy policy</Link>.
-              This site has no server and stores nothing. Don't add private
-              photos.
-            </p>
             <label
               class="mb-3 block cursor-pointer rounded-xl border-2 border-dashed border-line p-5 text-center text-sm font-medium text-muted hover:border-accent"
               onDragOver={(event) => event.preventDefault()}
@@ -239,16 +241,6 @@ export function App() {
 
             <h3 class="mt-4 mb-2 font-semibold">3. Tag your images</h3>
             <div class="flex flex-wrap items-end gap-2">
-              <Field label="Model">
-                <Select
-                  value={model}
-                  onChange={(event) => setModel(event.currentTarget.value)}
-                >
-                  {models.map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </Select>
-              </Field>
               <Field label="Context (optional)" class="flex-1 basis-48">
                 <Input
                   value={context}
@@ -274,6 +266,14 @@ export function App() {
             {tagHint !== undefined && (
               <p class="mt-1 text-sm text-muted">{tagHint}</p>
             )}
+            {log.lines.length > 0 && (
+              <div class="mt-3">
+                <RunLog
+                  lines={log.lines}
+                  command={`tag --model amos-1-medium ${imagesLabel(images.length)}`}
+                />
+              </div>
+            )}
 
             {notice !== undefined && (
               <Message tone="notice" class="mt-3">
@@ -282,8 +282,8 @@ export function App() {
             )}
             {stale && (
               <Message tone="notice" class="mt-3">
-                Your tags, model or context changed since the last run. Tag the
-                images again to update the results.
+                Your tags or context changed since the last run. Tag the images
+                again to update the results.
               </Message>
             )}
 
@@ -330,6 +330,14 @@ function SampleCredits() {
       </ul>
     </details>
   );
+}
+
+function questionsLabel(count: number): string {
+  return count === 1 ? "1 question" : `${count} questions`;
+}
+
+function imagesLabel(count: number): string {
+  return count === 1 ? "1 image" : `${count} images`;
 }
 
 function tagButtonLabel(count: number): string {
